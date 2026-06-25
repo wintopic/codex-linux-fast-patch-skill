@@ -51,8 +51,19 @@ for (const file of files) {
     "return[...h?[x()]:[],...r?.open_in_codex===!0?[ot]:[],T,...h&&C?[y]:[],..._?[dt,...d?[mt(f)]:[]]:[],...g?Jn({availableHandoffHosts:e,availableModels:w,crossHostHandoffEnabled:n}):[],...h&&v?[vt,yt]:[],...m===`conversational_onboarding`?[Pe]:[],...b&&m!==`conversational_onboarding`?[...p,a]:[]].map(e=>({namespace:yr,name:e.name,description:e.description,inputSchema:e.inputSchema,...br.has(e.name)?{}:{deferLoading:!0}}))}";
 
   if (!before.includes(namespaceWrappedTarget)) {
-    console.error(`dynamic tools namespace target not found in ${file}`);
-    process.exit(2);
+    const genericNamespaceWrapperRe =
+      /return\[\{type:`namespace`,name:([A-Za-z_$][\w$]*),description:`Tools provided by the Codex app\.`,tools:([\s\S]*?)\.map\(e=>\(\{type:`function`,\.\.\.e,\.\.\.([A-Za-z_$][\w$]*)\.has\(e\.name\)\?\{\}:\{deferLoading:!0\}\}\)\)\}\]\}/;
+    const genericMatch = before.match(genericNamespaceWrapperRe);
+    if (!genericMatch) {
+      console.error(`dynamic tools namespace target not found in ${file}`);
+      process.exit(2);
+    }
+    const [, namespaceVar, toolsArrayExpr, eagerSetVar] = genericMatch;
+    const genericReplacement =
+      `return${toolsArrayExpr}.map(e=>({namespace:${namespaceVar},name:e.name,description:e.description,inputSchema:e.inputSchema,...${eagerSetVar}.has(e.name)?{}:{deferLoading:!0}}))}`;
+    fs.writeFileSync(file, before.replace(genericNamespaceWrapperRe, genericReplacement));
+    patched += 1;
+    continue;
   }
 
   fs.writeFileSync(file, before.replace(namespaceWrappedTarget, flatDynamicToolReplacement));

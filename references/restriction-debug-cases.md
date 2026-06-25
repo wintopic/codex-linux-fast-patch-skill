@@ -1,203 +1,105 @@
 # Restriction Debug Cases
 
-Use this reference only when the main `SKILL.md` workflow does not explain the current Codex Desktop restriction, plugin gate, Computer Use failure, browser_use failure, or Fast Mode failure. Keep the investigation evidence-based: prefer package status, config, plugin list output, Desktop logs, sandbox logs, and captured network requests over assumptions.
+Use this reference only when the main `SKILL.md` workflow does not explain the current Linux Codex Desktop restriction, plugin gate, Computer Use failure, browser_use failure, or Fast Mode failure. Keep the investigation evidence-based: prefer process command lines, `app.asar` paths, config, plugin list output, Desktop logs, and captured requests over assumptions.
 
 ## Fast Mode Is Visible But Not Actually Fast
-
-Symptoms:
-
-- The UI exposes Fast Mode, but requests do not receive priority behavior.
-- A local smoke test returns an answer such as `FAST_CHECK_OK`.
 
 Checks:
 
 - Capture the actual `/v1/responses` request made by Codex Desktop and verify `service_tier=priority` on the wire.
-- If the upstream is CPA or another proxy, inspect the proxy-side override rules. Local capture only proves Codex sent the parameter; the proxy can still drop, rewrite, or ignore it.
-- In newer Codex builds, inspect `webview\assets\read-service-tier-for-request-*.js`. A shape like `return authMethod===\`chatgpt\` ? featureRequirements?.fast_mode !== false : false` means API-key/local requests are still forced out of Fast Mode.
+- If the upstream is CPA or another proxy, inspect proxy-side override rules. Local capture only proves Codex sent the parameter.
+- Inspect the extracted ASAR for `webview/assets/read-service-tier-for-request-*.js`. A shape like `return authMethod===\`chatgpt\` ? featureRequirements?.fast_mode !== false : false` means API-key/local requests are still forced out of Fast Mode.
 
 Action:
 
-- For CPA, add an override rule for the Codex-facing model names and force `service_tier` as a string value of `priority`.
-- Patch the Fast Mode gate by removing the `chatgpt`-only branch while preserving the feature-requirement lookup, then rerun wire capture.
-- Treat proxy configuration as part of Fast Mode validation, not as optional documentation.
+- Patch with `scripts/patch-codex-linux-asar.sh --dry-run`, then run the real patch after dry-run succeeds.
+- Treat proxy configuration as part of Fast Mode validation.
 
 ## UI Gate Is Still Blocking A Feature
-
-Symptoms:
-
-- Plugins, Goal commands, Computer Use, or "Any App" / "任意应用" appear disabled even after config changes.
-- A Store upgrade moved or renamed webview asset chunks.
 
 Checks:
 
 - Search extracted ASAR webview assets by stable code behavior instead of fixed filenames.
-- For Computer Use, relevant patterns include `featureName:\`computer_use\``, Statsig gate `1506311413`, `installPlugin:async`, and `openPluginInstall`.
-- If old plugin gate markers such as `533078438` or `pluginDeepLinkAuthBlocked` are gone, inspect `webview\assets\plugins-page-*.js` for `openPluginInstall`, `authMethod:`, and an auth-blocked assignment shaped like `{authMethod:x}=..., y=authBlocked(x),`.
+- For Computer Use, relevant patterns include `featureName:\`computer_use\``, Statsig gate `1506311413`, `installPlugin:async`, `openPluginInstall`, and `showComputerUseSetup`.
+- For plugin auth gates, inspect `webview/assets/plugins-page-*.js` for `openPluginInstall`, `authMethod:`, and an auth-blocked assignment.
+- For browser use, inspect `featureName:\`browser_use_external\``, `featureName:\`browser_use\``, `browser-sidebar-availability-*.js`, `browser_use_availability_resolved`, and `.vite/build/main-*.js`.
 
 Action:
 
-- Patch the extracted ASAR through the MSIX repack workflow.
-- Do not edit `C:\Program Files\WindowsApps` in place.
-- Update script search logic when asset filenames drift between Codex Desktop versions.
-- For the newer plugin page auth shape, force only the local auth-blocked variable to `false`; do not require the old sidebar, skills-page, and detail-page chunks to exist.
+- Re-run the Linux ASAR patcher with `--dry-run --keep-workdir`.
+- If a target is missing because Codex changed minified bundle shape, update `scripts/patch-codex-gates-asar.cjs` target discovery before doing a real run.
 
 ## New Chat Fails With Missing inputSchema
 
-Symptoms:
-
-- Codex Desktop cannot create a new conversation or local task.
-- The UI shows errors such as `创建任务时出错`, `启动对话时出错`, or the phrase `missing field inputSchema`.
-- The newest Desktop log contains `method=thread/start` and the phrase `missing field inputSchema`.
-- The failure happens before model sampling, before Computer Use app interaction, and before phone remote-control transport.
-
 Checks:
 
-- Inspect the newest non-empty Desktop log under `%LOCALAPPDATA%\Packages\OpenAI.Codex_2p2nqsd0c76g0\LocalCache\Local\Codex\Logs\<year>\<month>\<day>`.
-- Check whether CLI/app-server smoke tests exercise the same path as Desktop. If `codex debug app-server send-message-v2 "只输出 OK"` or an equivalent `thread/start` smoke succeeds because it sends `dynamicTools:null`, it does not prove the Desktop UI path is healthy.
-- Inspect whether the Desktop log mentions BrowserUseThreadConfig, app dynamic tools, or another Desktop-only setup step immediately before the failing `thread/start`.
-- Extract or inspect the current ASAR and search `webview\assets\app-server-dynamic-tools-*.js`. If it returns `[{type:\`namespace\`, name, description, tools:[...]}]`, the Desktop frontend is sending the old namespace wrapper shape.
-- Search the extracted asset for the flat target marker `namespace:yr,name:e.name,description:e.description,inputSchema:e.inputSchema`. If present, the dynamicTools schema patch is already applied and the root cause is elsewhere.
-- Run `codex mcp list` and identify recently added or custom MCP servers, especially local servers that expose many tools. Do this before changing config, but do not disable MCP servers merely because the error text contains `inputSchema`.
-- Back up `%USERPROFILE%\.codex\config.toml` before changing MCP sections.
-- If evidence points to MCP, disable one suspect MCP server at a time by commenting or removing only its `[mcp_servers.<name>]` block and any `[mcp_servers.<name>.env]` subtable, then validate the TOML with Python `tomllib`.
-- Run `codex exec --skip-git-repo-check --ephemeral --json "只输出 OK"` as a low-cost thread-start smoke test after each MCP isolation step.
-- If CLI thread start succeeds but Desktop still fails, either Desktop is using stale app-server/MCP child processes or Desktop-only dynamicTools are malformed. Fully quit and relaunch Codex Desktop before escalating, then inspect the dynamic-tools ASAR asset.
+- Find the newest Linux Codex Desktop logs. Common locations include `$HOME/.config/Codex/logs`, `$HOME/.config/Codex/Logs`, and SQLite log stores under `$HOME/.codex/sqlite`.
+- Confirm the newest log contains `method=thread/start` and `missing field inputSchema`.
+- Check whether CLI/app-server smoke tests exercise the same path. If CLI succeeds because it sends `dynamicTools:null`, it does not prove the Desktop UI path is healthy.
+- Extract ASAR and inspect `webview/assets/app-server-dynamic-tools-*.js`. If it returns `[{type:\`namespace\`, name, description, tools:[...]}]`, Desktop is sending the old namespace wrapper shape.
+- Search the extracted asset for `namespace:yr,name:e.name,description:e.description,inputSchema:e.inputSchema`. If present, the dynamicTools schema patch is already applied and the root cause is elsewhere.
+- Run `codex mcp list` and identify recently added MCP servers before changing config.
 
 Action:
 
-- Treat `missing field inputSchema` as a decision point, not a single root cause. The two known branches are MCP schema incompatibility and Desktop frontend dynamicTools schema drift.
-- For the MCP branch, keep the disabled MCP block commented in `config.toml` with a short dated note so it can be restored after the MCP server or adapter is repaired.
-- For the Desktop dynamicTools branch, run the targeted script instead of the full default repatch:
+- For Desktop dynamicTools schema drift, run:
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.codex\skills\codex-windows-fast-patch\scripts\patch-dynamic-tools-windows-msix.ps1" -DryRun -OutputRoot "<large-local-build-root>"
-powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.codex\skills\codex-windows-fast-patch\scripts\patch-dynamic-tools-windows-msix.ps1" -Install -Launch -InstallPrerequisites -OutputRoot "<large-local-build-root>"
+```bash
+"${CODEX_HOME:-$HOME/.codex}/skills/codex-linux-fast-patch/scripts/patch-codex-linux-asar.sh" --dry-run --only-dynamic-tools --asar "<path-to-app.asar>"
 ```
 
-- After the dynamicTools branch, verify actual Desktop new-chat/thread creation or newest Desktop logs. CLI-only success is insufficient because CLI smoke tests can bypass Desktop `dynamicTools`.
-- Do not run Phone Remote Control or Computer Use repair for this symptom unless separate logs prove those workflows are also broken.
-- If a remote OAuth MCP such as Cloudflare also reports an `invalid_grant` during smoke tests, fix that separately; it is not the same failure as `missing field inputSchema` unless thread start still fails.
+- For an MCP-specific branch, back up `$HOME/.codex/config.toml`, isolate one suspect MCP server at a time, validate TOML with Python `tomllib`, and test with `codex exec --skip-git-repo-check --ephemeral --json "只输出 OK"`.
+- Do not run phone remote control or Computer Use repair for this symptom unless separate evidence points there.
 
 ## Browser Use Or Chrome Still Shows Unavailable
 
-Symptoms:
-
-- Chrome or browser use appears installed but Codex Desktop says it is unavailable.
-- The plugin list shows `chrome@openai-bundled` as installed/enabled, but browser actions do not appear or do not run.
-- Desktop logs contain `browser_use_availability_resolved` with `available=false`, commonly with a reason such as `statsig-disabled`.
-
 Checks:
 
-- Confirm the patch script logged `browser-use gate patch result` as `patched` or `already-patched`.
-- Inspect the newest Desktop log under `%LOCALAPPDATA%\Packages\OpenAI.Codex_2p2nqsd0c76g0\LocalCache\Local\Codex\Logs\<year>\<month>\<day>`.
-- If the log says `reason=local-patched`, the Desktop availability gate is open; continue by checking the Chrome extension, native host manifest, and plugin cache.
-- If the log still says `statsig-disabled`, re-extract the ASAR and inspect targets for `featureName:\`browser_use_external\``, `featureName:\`browser_use\``, `browser-sidebar-availability-*.js`, `browser_use_availability_resolved`, and `.vite\build\main-*.js`.
-- Check the native messaging host manifest at `%LOCALAPPDATA%\OpenAI\extension\com.openai.codexextension.json` and the registry key `HKCU\Software\Google\Chrome\NativeMessagingHosts\com.openai.codexextension`.
-- Check that `codex plugin list` reports `chrome@openai-bundled` as `installed, enabled`, and that the cached plugin path under `%USERPROFILE%\.codex\plugins\cache\openai-bundled\chrome` exists.
+- Confirm the patch script logged browser-use results as `patched` or `already-patched`.
+- Inspect Desktop logs for `browser_use_availability_resolved`.
+- If the log says `reason=local-patched`, the Desktop gate is open; continue by checking Chrome extension, native messaging host, and plugin cache.
+- If the log still says `statsig-disabled`, re-extract ASAR and inspect the browser-use targets listed above.
+- Check `codex plugin list` for `chrome@openai-bundled` and `browser@openai-bundled`.
 
 Action:
 
-- Reapply the MSIX patch when `browser_use_availability_resolved` is still `statsig-disabled`.
-- Reinstall or repair the Chrome plugin/native host when the log is `local-patched` but the browser smoke test cannot reach Chrome.
-- Validate with a real browser smoke test, not just plugin-list output. A good minimal test opens a controlled tab such as `https://example.com/`, asks the extension backend for the active tab, confirms the title `Example Domain`, and then closes the temporary tab.
-- Keep the distinction explicit: `local-patched` proves the Desktop gate is open; it does not prove Chrome native messaging or the extension backend is healthy.
+- Reapply the Linux ASAR patch when Desktop logs still show a closed gate.
+- Repair Chrome/native-host/plugin cache when logs are `local-patched` but real browser smoke tests fail.
+- Validate with a real browser smoke test, not only plugin-list output.
 
-## Computer Use Settings Says Plugin Unavailable
-
-Symptoms:
-
-- Computer Control settings shows `Computer Use 插件不可用`.
-- Desktop logs contain `computer-use native pipe startup failed` and `missing-helper-path`.
-- `codex plugin list` may show bundled plugins missing, disabled, or marketplace load errors.
-- The failure comes back after fully quitting Codex Desktop and reopening it.
-- A previous repair attempt made Codex Desktop exit or disappear because the agent ran the full MSIX repack for a local plugin/cache problem.
+## Computer Use Is Visible But Still Fails
 
 Checks:
 
-- Run `codex plugin list` before package operations. If `chrome@openai-bundled`, `browser@openai-bundled`, or `computer-use@openai-bundled` are missing, disabled, or blocked by a marketplace snapshot error, treat that as local bundled marketplace evidence first.
-- Run `scripts\install-computer-use-local.ps1 -StrictVerifyOnly` before package operations. A failure on a stale Chrome native messaging manifest, missing `latest` link, missing helper path, missing plugin file, or `@oai/sky` import/runtime path is local repair evidence.
-- Inspect `%USERPROFILE%\.codex\.tmp\bundled-marketplaces\openai-bundled\.agents\plugins\marketplace.json`.
-- Inspect `%USERPROFILE%\.codex\.tmp\bundled-marketplaces\openai-bundled\plugins\computer-use`.
-- Inspect running `extension-host` processes whose paths are under `%USERPROFILE%\.codex\plugins\cache\openai-bundled`.
-- Inspect `%USERPROFILE%\.codex\chrome-native-hosts.json`; remove stale entries whose `extensionHostPath` or `browserClientPath` points to a missing file.
+- Distinguish UI gate failures from local plugin/runtime failures.
+- UI gate failures usually involve settings/feature availability remaining hidden or disabled after config changes.
+- Local plugin/runtime failures mention missing plugin files, `@oai/sky`, native pipe, helper path, or plugin cache drift.
+- Inspect `$HOME/.codex/plugins/cache/openai-bundled`, `$HOME/.codex/.tmp/bundled-marketplaces/openai-bundled`, and `codex plugin list`.
 
 Action:
 
-- Do not start with the full MSIX repack for this symptom class. The full repack removes and reinstalls the `OpenAI.Codex` package and can make the running Desktop app disappear; use it only after evidence shows a Desktop ASAR/UI gate is still closed.
-- Stop only those bundled `extension-host` processes when they are locking the bundled marketplace mirror.
-- Rerun `scripts\install-computer-use-local.ps1`.
-- Restart Codex Desktop.
-- Confirm the latest Desktop log ends with `computer-use native pipe startup ready`.
-- If `-StrictVerifyOnly` fails because `plugins\cache\openai-bundled\computer-use\latest\.codex-plugin\plugin.json` is missing, run `-VerifyOnly` once to rebuild the cached plugin and `latest` link, then rerun `-StrictVerifyOnly`.
-- Escalate to the MSIX workflow only if local repair succeeds but logs or extracted ASAR checks still show settings/UI availability gates are blocking Computer Use or browser_use, such as `browser_use_availability_resolved` with `reason=statsig-disabled` or Computer Use/Any App disabled by a Desktop gate.
-
-## Computer Use Task Fails Before App Interaction
-
-Symptoms:
-
-- A Computer Use task stops before touching any app or window.
-- The visible result says `Computer Use native pipe is unavailable`.
-- The plugin or Node REPL error mentions `Package subpath ... is not defined by "exports"`.
-- The plugin or Node REPL error mentions `Module not found: @oai/sky`, missing `setupComputerUseRuntime`, or an internal `computer_use_client_base` import failure.
-- The failure starts immediately after a Codex Desktop or bundled plugin update.
-
-Checks:
-
-- Inspect the installed package with `Get-AppxPackage -Name OpenAI.Codex | Select-Object Version,SignatureKind,InstallLocation`.
-- Check both `app\resources\app.asar` and `app\resources\codex.exe` under the current `InstallLocation`. Do not assume `codex.exe` being a PE file means the ASAR route is gone.
-- Inspect `%USERPROFILE%\.codex\plugins\cache\openai-bundled\computer-use\latest\scripts\computer-use-client.mjs`.
-- Inspect `%LOCALAPPDATA%\OpenAI\Codex\runtimes\cua_node\*\bin\node_modules\@oai\sky\package.json`, especially the `exports` map. Newer runtime packages may export only `"."`, which breaks deep bare imports from plugin scripts.
-- Inspect `%USERPROFILE%\.codex\config.toml` for stale `[mcp_servers.node_repl.env]` entries named `SKY_CUA_NATIVE_PIPE` or `SKY_CUA_NATIVE_PIPE_DIRECTORY`.
-
-Action:
-
-- Run `scripts\install-computer-use-local.ps1 -VerifyOnly` to rebuild the local bundled plugin mirror, stable cache links, CUA runtime overlay, Chrome native host paths, and config cleanup.
-- Run `scripts\install-computer-use-local.ps1 -StrictVerifyOnly` immediately after. Treat `client import ok` and `helper transport ok` as the local repair success signal.
-- If `-StrictVerifyOnly` fails because a cache link or plugin file is missing, rerun `-VerifyOnly` once, then rerun `-StrictVerifyOnly`.
-- In 26.609-style caches, `browser\latest` or `chrome\latest` may be absent while the versioned cache directory still exists. Do not treat that as a Computer Use failure by itself; require the versioned browser/chrome plugin manifests and only validate a support-plugin `latest` junction when it exists.
-- If verification succeeds but Desktop still reports native pipe unavailable, fully quit and relaunch Codex Desktop, then inspect the newest Desktop log for `computer-use native pipe startup ready`.
-- Only consider a full MSIX repack when Desktop logs or UI evidence show a closed feature gate. Do not patch `resources\codex.exe` or the ASAR just because the immediate failure is an `@oai/sky` package export/import error.
-
-## Sandbox Setup Refresh Fails With OS Error 740
-
-Symptoms:
-
-- Computer Use or node-based helpers fail with `windows sandbox failed: spawn setup refresh`.
-- Sandbox logs show `codex-windows-sandbox-setup.exe` failed with OS error 740.
-
-Checks:
-
-- Inspect `%USERPROFILE%\.codex\.sandbox\sandbox.<date>.log`.
-- Verify the configured sandbox mode in `%USERPROFILE%\.codex\config.toml`.
-
-Action:
-
-- Set `[windows] sandbox = "unelevated"`.
-- Check `codex sandbox --help` before verification.
-- If the help lists a `windows` command, verify with `codex sandbox windows "C:\Windows\System32\cmd.exe" /c echo OK`.
-- Only builds whose help accepts a direct command form should use `codex sandbox "C:\Windows\System32\cmd.exe" /c echo OK`.
+- Use the ASAR patcher only for Desktop UI gates.
+- For local plugin/runtime problems, repair the local marketplace/cache/plugin state first. This Linux fork does not yet ship a full Linux Computer Use runtime repair script.
+- If the Desktop gate is proven closed, patch ASAR and restart Desktop.
 
 ## Self-Update Fails
-
-Symptoms:
-
-- The skill self-update helper cannot reach GitHub, cannot download the archive, or cannot resolve remote HEAD.
 
 Action:
 
 - Do not block the repair.
-- Continue with the currently installed local skill.
+- Continue with the installed local skill.
 - Mention that self-update was skipped, then rely on local scripts and local evidence.
 
-## Manual ASAR Extraction Leaves Temp Directory
+## ASAR Extraction Or Repack Fails
 
-Symptoms:
+Checks:
 
-- A manual `asar extract` verification succeeds, but deleting the extracted temp tree fails.
-- PowerShell reports a missing nested file such as `InfoPlist.strings` while deleting extracted `node_modules`.
+- Ensure `node`, `npx`, and an `asar` CLI are available.
+- If network is unavailable, `npx --yes asar` may fail. Install `asar` locally or provide a cached CLI.
+- Ensure the temp build root has enough free space.
+- If the target ASAR is under a root-owned package directory, run from a context with permission or copy the app into a writable location first.
 
 Action:
 
-- First verify the target directory is under the intended temp root and has the expected `codex-*` prefix.
-- If normal `Remove-Item -Recurse -Force` fails, use .NET deletion with a Windows long-path prefix: `[System.IO.Directory]::Delete("\\?\C:\path\to\temp-dir", $true)`.
-- Do not use this cleanup pattern on an unverified or computed path.
+- Re-run with `--output-root <large-local-dir> --keep-workdir`.
+- Do not replace `app.asar` unless extraction, patching, `node --check`, and repack all succeed.

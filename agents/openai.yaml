@@ -1,8 +1,8 @@
 interface:
-  display_name: "Codex Windows Fast Patch"
-  short_description: "Repatch Windows Codex Desktop gates, plugins, Computer Use, phone remote control, dynamicTools drift, and local history recovery."
+  display_name: "Codex Linux Fast Patch"
+  short_description: "Repatch Linux Codex Desktop app.asar gates, dynamicTools drift, remote-control ASAR flow, and optional model instructions."
   brand_color: "#2563EB"
-  default_prompt: "Use $codex-windows-fast-patch to inspect and repair Codex Desktop Fast Mode, locale, Chrome/browser_use, plugin marketplace, Computer Use gates/runtime, phone remote-control setup, missing inputSchema/dynamicTools thread-start failures, local conversation provider/cwd recovery, and optional model_instructions_file setup on Windows."
+  default_prompt: "Use $codex-linux-fast-patch to inspect and repair Codex Desktop Fast Mode, locale, Chrome/browser_use, plugin marketplace gates, Goal gates, Linux Computer Use UI gates, missing inputSchema/dynamicTools thread-start failures, phone remote-control ASAR gates, and optional model_instructions_file setup on Linux."
 
 policy:
   allow_implicit_invocation: true
